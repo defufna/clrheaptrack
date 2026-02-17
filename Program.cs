@@ -202,21 +202,6 @@ namespace ClrHeapTrack
                             line = string.Join(" ", parts);
                         }
                     }
-                    if(line.StartsWith("m"))
-                    {
-                        // m <size> <modulePath> <baseAddress> [<vaddr> <memsz> ...]
-                        // We should offset module path
-                        string[] parts = line.Split(" ", StringSplitOptions.TrimEntries);
-                        if(parts.Length >= 3)
-                        {
-                            string modulePath = parts[2];
-                            if(int.TryParse(modulePath, NumberStyles.HexNumber, null,  out int id))
-                            {
-                                parts[2] = (id + offset).ToString("x");
-                                line = string.Join(" ", parts);
-                            }
-                        }
-                    }
 
                     writer.WriteLine(line);
                 }
