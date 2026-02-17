@@ -4,22 +4,21 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Reflection.Metadata;
-using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
-using System.Text;
 using Microsoft.Diagnostics.Runtime;
 
 namespace ClrHeapTrack
 {
-    internal class Program
+    internal partial class Program
     {
         static void Main(string[] args)
         {
+#if DEBUG
             if (args.Length == 0) // Debugging
             {
                 args = new string[] { "../../../data/heaptrack.zst", "28182" };
             }
+#endif
 
             if (args.Length < 1)
             {
@@ -86,78 +85,6 @@ namespace ClrHeapTrack
             proc.WaitForExit();
             return ips;
         }
-		
-		private class MappedString
-		{
-			public int Id { get; set; }
-            public string Value { get; set; } = string.Empty;
-
-            public static implicit operator string(MappedString ms) => ms.Value;
-            
-		}
-		
-		private class StringMap
-		{
-			private Dictionary<int, string> map = new();
-			private int maxId = 1;
-
-            public int Count => map.Count;
-
-			public MappedString Add(string s)
-			{
-				var result = new MappedString { Id = maxId++, Value = s };
-				map.Add(result.Id, result.Value);
-				return result;
-			}
-
-			public void Inject(StreamWriter writer)
-			{
-				for(int i = 1; i < maxId; i++)
-                {
-                    string mapped = map[i];
-                    writer.WriteLine($"s {mapped.Length:x} {mapped}");
-                }
-			}
-		}
-
-		private class SymbolInfo
-		{
-			public MappedString? Module { get; set; }
-			public MappedString? Name { get; set; }
-			public MappedString? File { get; set; }
-			public int Line { get; set; }
-
-			public static SymbolInfo Create(StringMap map, string? module, string? name, string? file, int line)
-			{
-				MappedString? mappedModule = string.IsNullOrEmpty(module) ? null : map.Add(module);
-				MappedString? mappedName = string.IsNullOrEmpty(name) ? null : map.Add(name);
-				MappedString? mappedFile = string.IsNullOrEmpty(file) ? null : map.Add(file);
-				return new SymbolInfo { Module = mappedModule, Name = mappedName, File = mappedFile, Line = line };
-			}
-
-			public string ToString(ulong address)
-            {
-                StringBuilder sb = new();
-
-                void Append(MappedString? m)
-                {
-                    if (m == null)
-                        sb.Append(" 0");
-                    else
-                        sb.Append($" {m.Id:x}");
-                }
-
-                sb.Append($"i {address:x}");
-                Append(Module);
-                Append(Name);
-                Append(File);
-
-                if (Line > 0)
-                    sb.Append($" {Line}");
-
-                return sb.ToString();
-            }
-		}
 
         static Dictionary<ulong, SymbolInfo> ResolveSymbols(int pid, HashSet<ulong> ips, StringMap stringMap)
         {
@@ -297,77 +224,6 @@ namespace ClrHeapTrack
 
             procRead.WaitForExit();
             procWrite.WaitForExit();
-        }
-
-        private class PdbResolver : IDisposable
-        {
-            private Dictionary<string, MetadataReaderProvider?> _pdbReaders = new();
-
-            public (string? file, int line) Resolve(string pdbPath, int methodToken, int ilOffset)
-            {
-                pdbPath = pdbPath.Replace("/X64/", "/x64/");
-                if (string.IsNullOrEmpty(pdbPath) || !File.Exists(pdbPath))
-                    return (null, 0);
-
-                var reader = GetReader(pdbPath);
-                if (reader == null)
-                    return (null, 0);
-
-                try
-                {
-                    var handle = MetadataTokens.MethodDefinitionHandle(methodToken);
-                    var debugInfo = reader.GetMethodDebugInformation(handle);
-
-                    string? bestFile = null;
-                    int bestLine = 0;
-
-                    foreach (var sp in debugInfo.GetSequencePoints())
-                    {
-                        if (sp.Offset > ilOffset)
-                            break;
-
-                        if (!sp.IsHidden)
-                        {
-                            var doc = reader.GetDocument(sp.Document);
-                            if (!doc.Name.IsNil)
-                            {
-                                bestFile = reader.GetString(doc.Name);
-                                bestLine = sp.StartLine;
-                            }
-                        }
-                    }
-
-                    return (bestFile, bestLine);
-                }
-                catch
-                {
-                    return (null, 0);
-                }
-            }
-
-            private MetadataReader? GetReader(string pdbPath)
-            {
-                if (_pdbReaders.TryGetValue(pdbPath, out var provider))
-                    return provider?.GetMetadataReader();
-
-                try
-                {
-                    var stream = File.OpenRead(pdbPath);
-                    provider = MetadataReaderProvider.FromPortablePdbStream(stream);
-                    _pdbReaders[pdbPath] = provider;
-                    return provider.GetMetadataReader();
-                }
-                catch 
-                { 
-                    _pdbReaders[pdbPath] = null;
-                    return null;
-                }
-            }
-
-            public void Dispose()
-            {
-                foreach (var p in _pdbReaders.Values) p?.Dispose();
-            }
         }
     }
 }
